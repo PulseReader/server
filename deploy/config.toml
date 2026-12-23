@@ -1,0 +1,9 @@
+listen = "0.0.0.0:2222"
+host_key = "/var/lib/pulse-server/host_key"
+paths = ["/var/log"]
+max_connections = 64
+
+# Add your users
+[[user]]
+# name = "alice"
+# keys = ["ssh-ed25519 AAAA... alice@laptop"]

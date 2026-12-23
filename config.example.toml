@@ -1,0 +1,45 @@
+# Copy this file, replace the dummy values with your own, then check it:
+#
+#   cp config.example.toml /etc/pulse-server/config.toml
+#   pulse-server check --config /etc/pulse-server/config.toml
+#
+# Every value below is a placeholder. The key and password hash were made
+# only for this example and nobody holds the matching private key or password,
+# so leaving them in place won't let anyone sign in, but it won't let you in either.
+
+# Address and port to listen on. Default: "0.0.0.0:2222"
+listen = "0.0.0.0:2222"
+
+# The server's own SSH key. Made on the first start if it's missing.
+# Default: "/var/lib/pulse-server/host_key"
+host_key = "/var/lib/pulse-server/host_key"
+
+# Folders every user can read, unless a user has their own `paths`.
+# Default: ["/var/log"]
+paths = ["/var/log", "/srv/myapp/logs"]
+
+# Most connections open at once. Must be at least 1. Default: 64
+max_connections = 64
+
+# At least one [[user]] is required. Each needs a `name` and at least one way
+# to sign in: `keys`, `authorized_keys` or `password_hash`.
+
+# Signs in with a public key listed here.
+[[user]]
+name = "alice"
+keys = [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJEGgsiP5AWgKhIonr2voLTsM9V4XmwfmlBAwai1lhp6 alice@laptop",
+]
+
+# Signs in with keys from a file, one per line. The file is read at every
+# sign-in, so adding or removing a key needs no restart.
+[[user]]
+name = "deploy"
+authorized_keys = "/etc/pulse-server/deploy.keys"
+
+# Signs in with a password, and sees only these folders instead of the shared
+# ones. Make a hash with: pulse-server hash-password
+[[user]]
+name = "support"
+password_hash = "$argon2id$v=19$m=19456,t=2,p=1$RTf/qFvYtt1zcAPhy17JAg$d5iZSQ13T+4zoArzeUIjOxPBZ6RqYHGRM1ZcMg3MacY"
+paths = ["/srv/myapp/logs"]

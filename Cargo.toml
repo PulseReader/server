@@ -1,0 +1,40 @@
+[package]
+name = "pulse_server"
+version = "0.1.0"
+edition = "2024"
+description = "Read-only log access over SSH, for PulseReader"
+publish = false
+
+[[bin]]
+name = "pulse-server"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.6"
+clap = { version = "4.6.10", features = ["derive"] }
+log = "0.4"
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa"] }
+russh-sftp = { version = "4", features = ["raw-string"] }
+rustix = { version = "1.1", features = ["fs", "process", "stdio", "termios"] }
+serde = { version = "1", features = ["derive"] }
+shlex = "2.0.1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+toml = "1"
+toml_edit = "0.25.22"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+futures = "0.3"
+
+# Argon2 is very slow unoptimized, and every test server hashes passwords.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = true
