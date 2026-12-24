@@ -1,7 +1,7 @@
 use std::{
-    fs::OpenOptions,
+    fs::{self, OpenOptions},
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread::sleep,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -18,6 +18,12 @@ struct Options {
     max_ms: u64,
     #[arg(long)]
     count: Option<u64>,
+    /// Rotate the log after this many lines, like logrotate. 0 turns rotation off
+    #[arg(long, default_value_t = 40_000)]
+    rotate_every: u64,
+    /// How many rotated files to keep (app.log.1 … app.log.N)
+    #[arg(long, default_value_t = 3)]
+    keep: u32,
 }
 
 struct Random(u64);
@@ -115,6 +121,38 @@ fn line(random: &mut Random, number: u64) -> String {
     format!("{} {level} [#{number}] {message}\n", timestamp())
 }
 
+fn numbered(path: &Path, number: u32) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{number}"));
+    PathBuf::from(name)
+}
+
+/// Rotates like logrotate: app.log.1 becomes app.log.2 and so on, the oldest
+/// past `keep` is removed, and app.log becomes app.log.1. The next write
+/// creates a fresh app.log.
+fn rotate(path: &Path, keep: u32) -> Result<()> {
+    let keep = keep.max(1);
+    let oldest = numbered(path, keep);
+    if oldest.exists() {
+        fs::remove_file(&oldest)
+            .with_context(|| format!("couldn't remove {}", oldest.display()))?;
+    }
+    for number in (1..keep).rev() {
+        let from = numbered(path, number);
+        if from.exists() {
+            let to = numbered(path, number + 1);
+            fs::rename(&from, &to).with_context(|| {
+                format!("couldn't rename {} to {}", from.display(), to.display())
+            })?;
+        }
+    }
+    let first = numbered(path, 1);
+    fs::rename(path, &first).with_context(|| {
+        format!("couldn't rename {} to {}", path.display(), first.display())
+    })?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let options = Options::parse();
     ensure!(
@@ -137,6 +175,13 @@ fn main() -> Result<()> {
         file.write_all(line(&mut random, number).as_bytes())
             .with_context(|| format!("couldn't write to {shown}"))?;
         drop(file);
+        if options.rotate_every > 0 && number % options.rotate_every == 0 {
+            rotate(&options.path, options.keep)?;
+            eprintln!(
+                "rotated {shown} after {} lines ({number} in all)",
+                options.rotate_every
+            );
+        }
         if number < last {
             sleep(Duration::from_millis(
                 random.between(options.min_ms, options.max_ms),

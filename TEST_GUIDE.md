@@ -108,6 +108,10 @@ cargo run --example log_writer -- /tmp/pulse/log/app.log
 | `--min-ms` | Shortest wait between lines, in milliseconds | 200 |
 | `--max-ms` | Longest wait between lines, in milliseconds | 2000 |
 | `--count` | Stop after this many lines | runs until Ctrl-C |
+| `--rotate-every` | Rotate the log after this many lines (`app.log` → `app.log.1`, older ones shift up). `0` turns it off | 40000 |
+| `--keep` | How many rotated files to keep | 3 |
+
+To see rotation quickly, write lines with no wait: `cargo run --example log_writer -- /tmp/pulse/log/app.log --min-ms 0 --max-ms 0`. It rotates after line 40,000 and says so on stderr.
 
 For a burst of fast lines, try `--min-ms 10 --max-ms 100`. It opens the file again for each line, so it keeps writing to the new file when you rotate or truncate the log below, like a real app would.
 

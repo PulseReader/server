@@ -81,7 +81,6 @@ async fn main() -> Result<()> {
             .channel_open_session()
             .await
             .with_context(|| format!("the server wouldn't open a channel for {file}"))?;
-        // The command is parsed like a shell would, so quote the path in case it has spaces.
         let path = shlex::try_quote(file).with_context(|| format!("can't send {file:?}"))?;
         channel
             .exec(true, format!("follow -n {} {path}", options.lines))
@@ -105,7 +104,6 @@ async fn read(mut channel: russh::Channel<client::Msg>, file: String) {
     let mut partial = Vec::new();
     while let Some(message) = channel.wait().await {
         match message {
-            // Data can stop mid-line, so keep any unfinished line.
             ChannelMsg::Data { data } => {
                 partial.extend_from_slice(&data);
                 while let Some(end) = partial.iter().position(|&byte| byte == b'\n') {

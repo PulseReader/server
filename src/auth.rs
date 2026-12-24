@@ -138,8 +138,6 @@ impl Users {
             .unwrap_or_else(|broken| broken.into_inner())
     }
 
-    /// Records an attempt as a failure until it proves right. Returns false when the
-    /// address has failed too often to try again yet.
     fn start_attempt(&self, from: IpAddr) -> bool {
         let mut failures = self.failures();
         failures.retain(|_, (_, last)| last.elapsed() < FORGET_AFTER);
@@ -159,7 +157,6 @@ impl Users {
     }
 }
 
-/// The address that limits apply to: an IPv6 client usually holds a whole /64.
 pub(crate) fn source(ip: IpAddr) -> IpAddr {
     match ip.to_canonical() {
         IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !((1u128 << 64) - 1)).into()),
@@ -259,7 +256,6 @@ mod tests {
         }
         let support = "the shared support password";
         assert!(users.by_password("support", support, from).await.is_some());
-        // Signing in as support gave back only its own attempt, so one more guess blocks.
         assert!(users.by_password("alice", "wrong guess", from).await.is_none());
         assert!(users.by_password("support", support, from).await.is_none());
         assert!(users.by_password("alice", "alice's long password", from).await.is_none());

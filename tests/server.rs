@@ -742,7 +742,6 @@ async fn streaming_can_carry_on_from_an_offset() {
     assert_eq!(follow.out, b"two\nthree\n");
 
     let mut nothing = Command::start(&session, &format!("follow -n 0 {path}")).await;
-    // Nothing comes out yet, so give it a moment to open the file.
     tokio::time::sleep(Duration::from_millis(500)).await;
     append(&setup.logs.join("app.log"), "four\n");
     nothing.output("four\n").await;

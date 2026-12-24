@@ -36,10 +36,8 @@ use crate::{
 
 const SIGN_IN_WITHIN: Duration = Duration::from_secs(60);
 const MOST_CHANNELS: usize = 8;
-// Connections from one address (or IPv6 /64) that haven't signed in yet.
 const MOST_WAITING_PER_SOURCE: usize = 4;
 
-/// Connections that haven't signed in yet, by source.
 #[derive(Default)]
 struct Waiting(Mutex<HashMap<IpAddr, usize>>);
 
@@ -63,7 +61,6 @@ impl Waiting {
     }
 }
 
-/// Held by a connection until it signs in or ends.
 struct WaitingPlace {
     waiting: Arc<Waiting>,
     from: IpAddr,
@@ -206,7 +203,6 @@ impl Server {
             let (ssh, users) = (self.ssh.clone(), self.users.clone());
             tokio::spawn(async move {
                 let _place = place;
-                // One deadline for the whole sign-in, from the moment the connection arrives.
                 let deadline = Instant::now() + SIGN_IN_WITHIN;
                 let signed_in = Arc::new(AtomicBool::new(false));
                 let connection = Connection {
@@ -247,7 +243,6 @@ struct Connection {
     signed_in: Arc<AtomicBool>,
     waiting: Option<WaitingPlace>,
     channels: HashMap<ChannelId, (Channel<Msg>, OwnedSemaphorePermit)>,
-    // One slot per channel. Whatever takes a channel takes its slot, and gives it back when done.
     slots: Arc<Semaphore>,
     following: HashSet<ChannelId>,
 }

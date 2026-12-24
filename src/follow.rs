@@ -159,7 +159,6 @@ impl Follower {
         let size = stat.st_size as u64;
         let position = match follow.offset {
             Some(offset) if offset <= size => offset,
-            // Shorter than where the client stopped: the log was replaced since.
             Some(_) => 0,
             None => last_lines(&file, size, follow.lines).map_err(|_| StatusCode::Failure)?,
         };
@@ -191,7 +190,6 @@ impl Follower {
                 _ => Step::Idle,
             };
         }
-        // Caught up: if the path now leads to another file, the log was rotated.
         match self.roots.identity(self.path.as_bytes()) {
             Ok(id) if id != self.id => match self.roots.open(self.path.as_bytes()) {
                 Ok(file) => {

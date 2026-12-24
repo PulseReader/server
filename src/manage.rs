@@ -177,7 +177,6 @@ pub fn save_settings(path: &Path, text: &str) -> Result<()> {
     let name = path
         .file_name()
         .context("the settings path has no file name")?;
-    // A new file goes to the service's group, or else the folder's, so the service can read it.
     let group = match &old {
         Some(old) => Some(old.gid()),
         None => group_id(SERVICE_GROUP).or_else(|| {
@@ -196,7 +195,6 @@ pub fn save_settings(path: &Path, text: &str) -> Result<()> {
             .create_new(true)
             .mode(mode)
             .open(&temporary)?;
-        // Only root can give a file away. Keep the group so the server can still read it.
         let grouped = match (&old, group) {
             (Some(old), _) => fchown(&file, Some(old.uid()), Some(old.gid()))
                 .or_else(|_| fchown(&file, None, Some(old.gid())))

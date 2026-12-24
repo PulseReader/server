@@ -24,7 +24,6 @@ enum Open {
     Folder(Option<Listing>),
 }
 
-/// The open-handle allowance of one user, within the allowance of the whole server.
 #[derive(Clone)]
 pub(crate) struct Handles {
     user: Arc<Semaphore>,
@@ -60,7 +59,6 @@ pub(crate) struct Sftp {
     user: String,
     peer: SocketAddr,
     handles: Handles,
-    // Each handle keeps its share of the allowance until it's closed.
     open: HashMap<Vec<u8>, (Open, [OwnedSemaphorePermit; 2])>,
     next: u64,
     _slot: OwnedSemaphorePermit,
