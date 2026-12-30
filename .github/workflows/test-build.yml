@@ -1,0 +1,79 @@
+name: Test build
+
+on:
+  push:
+    branches: [test-build]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+    steps:
+      - uses: actions/checkout@v6
+      - run: git config --global url.https://github.com/.insteadOf ssh://git@github.com/
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: |
+          pip3 install --break-system-packages ziglang cargo-zigbuild
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: bash package.sh
+      - name: Check the archive
+        run: |
+          mkdir out
+          tar -xzf dist/pulse-server-linux-*.tar.gz -C out
+          needed=$(objdump -T out/pulse-server | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
+          echo "::notice::$(ls dist | tr '\n' ' ') $(out/pulse-server --version), needs $needed"
+          [ "$(printf '%s\n' "$needed" GLIBC_2.17 | sort -V | tail -n 1)" = GLIBC_2.17 ]
+      - name: Install, start and read a log over SSH
+        run: |
+          mkdir fake
+          cat > fake/curl <<'EOF'
+          #!/bin/sh
+          while [ $# -gt 0 ]; do
+            case $1 in
+            -o) out=$2; shift ;;
+            https://*) url=$1 ;;
+            esac
+            shift
+          done
+          cp "$FILES/${url##*/}" "$out"
+          EOF
+          chmod +x fake/curl
+          install() { sudo env PATH="$PWD/fake:$PATH" FILES="$PWD/dist" sh < install.sh; }
+          install | tee first.txt
+          ssh-keygen -q -t ed25519 -N '' -f key
+          sudo pulse-server user add alice --key-file key.pub
+          sudo pulse-server check
+          sudo systemctl enable --now pulse-server
+          sleep 3
+          systemctl is-active pulse-server
+          echo 'hello from the test' | sudo tee /var/log/pulse-test.log
+          sudo chown root:adm /var/log/pulse-test.log
+          sudo chmod 640 /var/log/pulse-test.log
+          options='-i key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes'
+          printf 'get /var/log/pulse-test.log got.log\n' | sftp $options -P 2222 -b - alice@127.0.0.1
+          grep -qx 'hello from the test' got.log
+          timeout 5 ssh $options -p 2222 alice@127.0.0.1 follow /var/log/pulse-test.log > followed.log || true
+          grep -qx 'hello from the test' followed.log
+          install | tee second.txt
+          grep -q 'already installed' second.txt
+          sudo cp /usr/local/bin/pulse-server older && printf x | sudo tee -a older > /dev/null
+          sudo mv older /usr/local/bin/pulse-server && sudo chmod 755 /usr/local/bin/pulse-server
+          install | tee third.txt
+          grep -q 'Restarted the service' third.txt
+          sleep 3
+          systemctl is-active pulse-server
+          printf 'get /var/log/pulse-test.log again.log\n' | sftp $options -P 2222 -b - alice@127.0.0.1
+          grep -qx 'hello from the test' again.log
+          echo "::notice::$(cat first.txt second.txt third.txt | awk '{printf "%s%%0A", $0}')"
+      - if: failure()
+        run: |
+          info=$( { cat first.txt second.txt third.txt; ls -l /etc/pulse-server; systemctl status pulse-server --no-pager; sudo journalctl -u pulse-server --no-pager; } 2>&1 | tail -n 40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error::$info"
