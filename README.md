@@ -1,6 +1,16 @@
-# pulse-server
+<p align="center">
+  <img src="docs/logo.svg" alt="PulseReader logo" width="96">
+</p>
 
-A small SSH server that lets people read log files and do nothing else. PulseReader, `sftp` or any other SFTP client can connect to it. For large logs, it can also index and search them on the server for PulseReader.
+<h1 align="center">pulse-server</h1>
+
+<p align="center">A small SSH server that lets people read log files and do nothing else.</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/PulseReader/pulse_app/main/docs/ssh.png" alt="PulseReader's form for connecting to a server over SSH" width="80%">
+</p>
+
+[PulseReader](https://github.com/PulseReader/pulse_app), `sftp` or any other SFTP client can connect to it. For large logs, it can also index and search them on the server for PulseReader.
 
 It runs beside the normal SSH server on its own port. Its users are listed in its own settings file, so nobody needs an account on the machine.
 
