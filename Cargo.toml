@@ -17,6 +17,8 @@ anyhow = "1"
 argon2 = "0.6"
 clap = { version = "4.6.10", features = ["derive"] }
 log = "0.4"
+pulse_core = { git = "ssh://git@github.com/PulseReader/pulse_core.git", branch = "main", features = ["fields"] }
+pulse_parsers = { git = "ssh://git@github.com/PulseReader/pulse_parser.git", branch = "main" }
 russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa"] }
 russh-sftp = { version = "4", features = ["raw-string"] }
 rustix = { version = "1.1", features = ["fs", "process", "stdio", "termios"] }

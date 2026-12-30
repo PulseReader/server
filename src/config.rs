@@ -18,6 +18,12 @@ pub struct Config {
     pub paths: Vec<PathBuf>,
     #[serde(default = "default_connections")]
     pub max_connections: usize,
+    #[serde(default = "default_below_load")]
+    pub index_below_load: u8,
+    #[serde(default = "default_index_memory")]
+    pub index_memory_mb: usize,
+    #[serde(default = "default_index_keep")]
+    pub index_keep_minutes: u64,
     #[serde(default, rename = "user")]
     pub users: Vec<UserConfig>,
 }
@@ -47,6 +53,18 @@ fn default_paths() -> Vec<PathBuf> {
 
 fn default_connections() -> usize {
     64
+}
+
+fn default_below_load() -> u8 {
+    50
+}
+
+fn default_index_memory() -> usize {
+    64
+}
+
+fn default_index_keep() -> u64 {
+    10
 }
 
 impl Config {

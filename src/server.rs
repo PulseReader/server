@@ -15,6 +15,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use log::{debug, info, warn};
+use pulse_core::INDEX_SERVICE;
 use russh::{
     Channel, ChannelId, ChannelOpenFailure, MethodKind, MethodSet, Preferred, Pty, SshId, kex,
     keys::{Algorithm, HashAlg, PrivateKey, key::safe_rng, load_secret_key, ssh_key::LineEnding},
@@ -31,6 +32,7 @@ use crate::{
     auth::{User, Users, source},
     files::Roots,
     follow,
+    index::{self, Indexes},
     sftp::Sftp,
 };
 
@@ -121,6 +123,7 @@ pub struct Server {
     users: Arc<Users>,
     room: Arc<Semaphore>,
     waiting: Arc<Waiting>,
+    indexes: Arc<Indexes>,
 }
 
 impl Server {
@@ -174,6 +177,7 @@ impl Server {
             users: Arc::new(users),
             room: Arc::new(Semaphore::new(config.max_connections)),
             waiting: Arc::default(),
+            indexes: Arc::new(Indexes::new(config)),
         })
     }
 
@@ -182,6 +186,16 @@ impl Server {
     }
 
     pub async fn run(self) -> Result<()> {
+        let sweeping = Arc::downgrade(&self.indexes);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(index::SWEEP_EVERY).await;
+                let Some(indexes) = sweeping.upgrade() else {
+                    break;
+                };
+                indexes.sweep();
+            }
+        });
         loop {
             let (stream, peer) = match self.listener.accept().await {
                 Ok(accepted) => accepted,
@@ -201,6 +215,7 @@ impl Server {
             };
             _ = stream.set_nodelay(true);
             let (ssh, users) = (self.ssh.clone(), self.users.clone());
+            let indexes = self.indexes.clone();
             tokio::spawn(async move {
                 let _place = place;
                 let deadline = Instant::now() + SIGN_IN_WITHIN;
@@ -214,6 +229,7 @@ impl Server {
                     channels: HashMap::new(),
                     slots: Arc::new(Semaphore::new(MOST_CHANNELS)),
                     following: HashSet::new(),
+                    indexes,
                 };
                 let started = timeout_at(deadline, server::start_stream(ssh, stream, connection));
                 let (_handle, session) = match started.await {
@@ -245,6 +261,7 @@ struct Connection {
     channels: HashMap<ChannelId, (Channel<Msg>, OwnedSemaphorePermit)>,
     slots: Arc<Semaphore>,
     following: HashSet<ChannelId>,
+    indexes: Arc<Indexes>,
 }
 
 impl Connection {
@@ -341,13 +358,23 @@ impl server::Handler for Connection {
         name: &str,
         session: &mut Session,
     ) -> Result<()> {
-        let Some(user) = self.user.clone().filter(|_| name == "sftp") else {
+        let known = name == "sftp" || name == INDEX_SERVICE;
+        let Some(user) = self.user.clone().filter(|_| known) else {
             return refuse(session, id);
         };
         let Some((channel, slot)) = self.channels.remove(&id) else {
             return refuse(session, id);
         };
         session.channel_success(id)?;
+        if name == INDEX_SERVICE {
+            let (indexes, roots) = (self.indexes.clone(), user.roots.clone());
+            let (name, peer) = (user.name().to_owned(), self.peer);
+            tokio::spawn(async move {
+                let _slot = slot;
+                index::serve(channel.into_stream(), indexes, roots, name, peer).await;
+            });
+            return Ok(());
+        }
         let sftp = Sftp::new(
             user.roots.clone(),
             user.name().to_owned(),

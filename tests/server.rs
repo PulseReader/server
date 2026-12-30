@@ -10,8 +10,13 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use anyhow::Result;
+use pulse_core::{
+    Asked, Filter, INDEX_SERVICE, INDEX_VERSION, IndexRequest, LevelSet, PRESENT, Piece, SHOWN,
+    Selection, ToApp, ToServer,
+};
 use pulse_server::{Config, Server, UserConfig, hash_password};
 use russh::{
     ChannelMsg, client,
@@ -97,6 +102,9 @@ async fn start_with(key: PrivateKey, change: impl FnOnce(&mut Config)) -> Setup 
         host_key: dir.join("host_key"),
         paths: vec![logs.clone()],
         max_connections: 8,
+        index_below_load: u8::MAX,
+        index_memory_mb: 64,
+        index_keep_minutes: 10,
         users: vec![
             UserConfig {
                 authorized_keys: Some(keys),
@@ -817,4 +825,184 @@ async fn sftp_sessions_count_toward_the_channel_limit() {
     }
     assert!(session.channel_open_session().await.is_err());
     drop(open);
+}
+
+struct Indexing(russh::ChannelStream<client::Msg>);
+
+impl Indexing {
+    async fn open(session: &Session, path: &str, version: u32) -> Self {
+        let channel = session.channel_open_session().await.unwrap();
+        channel
+            .request_subsystem(true, INDEX_SERVICE)
+            .await
+            .unwrap();
+        let mut stream = channel.into_stream();
+        let opening = ToServer::Open {
+            version,
+            path: path.into(),
+            request: IndexRequest {
+                format: "JSON lines".into(),
+                pattern: String::new(),
+                zone: 0,
+                roles: Default::default(),
+            },
+        };
+        stream.write_all(&opening.frame()).await.unwrap();
+        Self(stream)
+    }
+
+    async fn next(&mut self) -> ToApp {
+        let within = Duration::from_secs(30);
+        let read = async {
+            let length = self.0.read_u32_le().await.unwrap() as usize;
+            let mut payload = vec![0; length];
+            self.0.read_exact(&mut payload).await.unwrap();
+            ToApp::read(&payload).unwrap()
+        };
+        tokio::time::timeout(within, read).await.unwrap()
+    }
+
+    async fn built(&mut self) -> (Vec<Piece>, u64) {
+        assert!(matches!(self.next().await, ToApp::Opened { .. }));
+        let mut pieces = Vec::new();
+        loop {
+            match self.next().await {
+                ToApp::Piece(piece) => pieces.push(piece),
+                ToApp::Built { end } => return (pieces, end),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    async fn ask(&mut self, id: u32, text: &str, hidden: &[&str]) -> Vec<u16> {
+        let query = ToServer::Query {
+            id,
+            from: 0,
+            query: Asked {
+                filter: Filter {
+                    text: text.into(),
+                    match_case: false,
+                    regex: false,
+                    only_matches: false,
+                    range: Selection::everything(i64::MIN),
+                    hidden_files: Default::default(),
+                    hidden_levels: hidden.iter().map(|level| level.to_string()).collect(),
+                },
+                levels: LevelSet::default(),
+                fields: vec!["status".into()],
+            },
+        };
+        self.0.write_all(&query.frame()).await.unwrap();
+        let mut found = Vec::new();
+        loop {
+            match self.next().await {
+                ToApp::Marks { id: of, marks, .. } if of == id => found.extend(marks),
+                ToApp::Answered { id: of } if of == id => return found,
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+}
+
+fn record(number: usize) -> String {
+    let level = ["info", "debug", "error"][number % 3];
+    let status = if number.is_multiple_of(10) { 500 } else { 200 };
+    let second = number / 100;
+    format!(
+        "{{\"time\":\"2026-03-01T10:{:02}:{:02}Z\",\"level\":\"{level}\",\"message\":\"request {number}\",\"status\":{status}}}\n",
+        second / 60,
+        second % 60
+    )
+}
+
+#[tokio::test]
+async fn an_index_is_built_shared_searched_and_extended() {
+    let setup = start().await;
+    let path = setup.path("big.log");
+    let text: String = (0..3000).map(record).collect();
+    fs::write(&path, format!("{text}{{\"time\":\"2026")).unwrap();
+    let session = setup.session().await;
+
+    let mut first = Indexing::open(&session, &path, INDEX_VERSION).await;
+    let (pieces, end) = first.built().await;
+    assert_eq!(end, text.len() as u64);
+    assert_eq!(pieces.iter().map(|p| p.block.count).sum::<usize>(), 3000);
+    assert_eq!(pieces[0].block.from, 0);
+    assert!(pieces.windows(2).all(|p| p[0].block.to == p[1].block.from));
+    assert_eq!(pieces.iter().map(|p| p.listed.len()).sum::<usize>(), 1000);
+    assert!(pieces[0].names.iter().any(|name| name == "status"));
+
+    let marks = first.ask(1, "", &["Debug"]).await;
+    assert_eq!(marks.len(), 3000);
+    assert_eq!(marks.iter().filter(|m| *m & SHOWN != 0).count(), 2000);
+    let marks = first.ask(2, "status=500", &[]).await;
+    assert_eq!(marks.iter().filter(|m| *m & PRESENT != 0).count(), 300);
+    let marks = first.ask(3, "status>200 level=error", &[]).await;
+    assert_eq!(marks.iter().filter(|m| *m & PRESENT != 0).count(), 100);
+    let marks = first.ask(4, "request 2999", &[]).await;
+    assert_eq!(
+        marks.iter().filter(|m| *m & pulse_core::HIT != 0).count(),
+        1
+    );
+
+    let more = fs::read_to_string(&path).unwrap() + "-03-01T11:00:00Z\"}\n";
+    fs::write(&path, more).unwrap();
+    let mut second = Indexing::open(&session, &path, INDEX_VERSION).await;
+    let (again, end) = second.built().await;
+    assert_eq!(end, fs::metadata(&path).unwrap().len());
+    assert_eq!(again[..pieces.len()], pieces[..]);
+    assert_eq!(again.iter().map(|p| p.block.count).sum::<usize>(), 3001);
+
+    fs::write(&path, (0..5).map(record).collect::<String>()).unwrap();
+    let mut third = Indexing::open(&session, &path, INDEX_VERSION).await;
+    let (fresh, _) = third.built().await;
+    assert_eq!(fresh.iter().map(|p| p.block.count).sum::<usize>(), 5);
+}
+
+#[tokio::test]
+async fn an_index_of_a_log_that_opens_without_times_is_searched() {
+    let setup = start().await;
+    let path = setup.path("late.log");
+    let banner: String = (0..700).map(|n| format!("loading module {n}\n")).collect();
+    let text = banner + &(0..1000).map(record).collect::<String>();
+    fs::write(&path, text).unwrap();
+    let session = setup.session().await;
+
+    let mut index = Indexing::open(&session, &path, INDEX_VERSION).await;
+    let (pieces, _) = index.built().await;
+    assert_eq!(pieces.iter().map(|p| p.block.count).sum::<usize>(), 1700);
+    let marks = index.ask(1, "loading module", &[]).await;
+    assert_eq!(
+        marks.iter().filter(|m| *m & pulse_core::HIT != 0).count(),
+        700
+    );
+}
+
+#[tokio::test]
+async fn an_index_is_refused_outside_a_users_folders_when_busy_or_from_another_version() {
+    let setup = start().await;
+    fs::write(setup.path("app.log"), record(1)).unwrap();
+    let web = setup.sign_in("web", &setup.key).await.unwrap();
+    let mut outside = Indexing::open(&web, &setup.path("app.log"), INDEX_VERSION).await;
+    assert!(matches!(
+        outside.next().await,
+        ToApp::Refused { busy: false, .. }
+    ));
+    let session = setup.session().await;
+    let mut old = Indexing::open(&session, &setup.path("app.log"), INDEX_VERSION + 1).await;
+    assert!(matches!(
+        old.next().await,
+        ToApp::Refused { busy: false, .. }
+    ));
+
+    let setup = start_with(new_key(Algorithm::Ed25519), |config| {
+        config.index_below_load = 0;
+    })
+    .await;
+    let session = setup.session().await;
+    let mut refused = Indexing::open(&session, &setup.path("app.log"), INDEX_VERSION).await;
+    assert!(matches!(
+        refused.next().await,
+        ToApp::Refused { busy: true, .. }
+    ));
 }
