@@ -16,6 +16,8 @@ It runs beside the normal SSH server on its own port. Its users are listed in it
 
 ## Try it on your computer
 
+To use a ready-made download instead of building, see [Install on a Linux server](#install-on-a-linux-server).
+
 Building needs Rust 1.89 or newer and a C compiler. Cargo also fetches `pulse_core` and `pulse_parser` from GitHub over SSH, so you need access to them. If it can't sign in, put `CARGO_NET_GIT_FETCH_WITH_CLI=true` before the command to use your own Git and SSH settings.
 
 ```sh
@@ -146,18 +148,25 @@ Lines with options, such as `from="10.0.0.1" ssh-ed25519 ...`, are skipped, so a
 
 ## Install on a Linux server
 
-Build it on the server, or on a machine with the same processor and a Linux version that isn't newer. Then run this, with the first user's public key in `alice.pub`:
+No Rust or compiler needed. On the server, run:
 
 ```sh
-sudo useradd --system --user-group --shell /usr/sbin/nologin pulse-server
-sudo install -m 755 target/release/pulse-server /usr/local/bin/
-sudo install -d -m 755 /etc/pulse-server
+curl -fsSL https://raw.githubusercontent.com/PulseReader/server/main/install.sh | sudo sh
+```
+
+It downloads the latest release for the server's processor (x86_64 or arm64), checks the download, puts `pulse-server` in `/usr/local/bin` and sets up the `pulse-server` service. It needs glibc 2.17 or newer, so it runs on most distributions but not on Alpine.
+
+Then add the first user, with their public key in `alice.pub`, and start the service:
+
+```sh
 sudo pulse-server user add alice --key-file alice.pub
-sudo install -m 644 deploy/pulse-server.service /etc/systemd/system/
-sudo systemctl daemon-reload
 sudo systemctl enable --now pulse-server
 sudo journalctl -u pulse-server
 ```
+
+To update, run the first command again. It restarts the service if it's running and leaves your settings alone. For a particular version, use `sudo VERSION=0.1.0 sh` in place of `sudo sh`.
+
+Without `sudo` it installs into `~/.local/bin` and sets up no service. It works on macOS too. The same files are on the [releases page](https://github.com/PulseReader/server/releases).
 
 `user add` makes `/etc/pulse-server/config.toml` with the default settings, which share `/var/log`. To share other folders, add a `paths` line above the first `[[user]]` and restart the service.
 
