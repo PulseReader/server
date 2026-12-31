@@ -14,4 +14,5 @@ pub use manage::{
     NewUser, add_user, check_folders, check_new_user, public_key, public_keys_in, read_settings,
     remove_user, save_settings,
 };
+pub use release::give_back_large_blocks;
 pub use server::{Server, host_key};

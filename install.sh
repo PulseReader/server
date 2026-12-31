@@ -17,6 +17,21 @@ checksum() {
   fi | cut -d ' ' -f 1
 }
 
+allow_indexing() {
+  extra=$unit.d
+  grep -qsx 'SystemCallFilter=@system-service' "$unit" || return 0
+  grep -qsx 'SystemCallFilter=~@privileged @resources' "$unit" || return 0
+  if grep -qs '^SystemCallFilter=[^~]*setpriority' "$unit" "$extra"/*.conf; then
+    return 0
+  fi
+  mkdir -p "$extra"
+  printf '[Service]\nSystemCallFilter=setpriority\n' >"$extra/indexing.conf"
+  chmod 644 "$extra/indexing.conf"
+  systemctl daemon-reload
+  changed=yes
+  say "Changed the service, so that indexing a large log no longer stops the server."
+}
+
 set_up_service() {
   unit=/etc/systemd/system/pulse-server.service
   if [ ! -e "$unit" ]; then
@@ -27,6 +42,7 @@ set_up_service() {
     systemctl daemon-reload
     say "Set up the pulse-server service."
   fi
+  allow_indexing
   if systemctl is-active --quiet pulse-server; then
     if [ -n "$changed" ]; then
       systemctl restart pulse-server
