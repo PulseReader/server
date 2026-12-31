@@ -7,8 +7,8 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use log::{LevelFilter, Log, Metadata, Record, warn};
 use pulse_server::{
-    Config, NewUser, Server, add_user, check_folders, check_new_user, hash_password, public_key,
-    public_keys_in, read_settings, remove_user, save_settings,
+    Config, NewUser, Server, add_user, check_folders, check_new_user, give_back_large_blocks,
+    hash_password, public_key, public_keys_in, read_settings, remove_user, save_settings,
 };
 use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 
@@ -368,5 +368,6 @@ async fn main() -> Result<()> {
     if rustix::process::geteuid().is_root() {
         warn!("running as root, so every file in the shared folders can be read");
     }
+    give_back_large_blocks();
     Server::bind(&config).await?.run().await
 }

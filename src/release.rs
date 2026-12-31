@@ -14,6 +14,15 @@ unsafe extern "C" {
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 unsafe extern "C" {
     fn malloc_trim(pad: usize) -> std::ffi::c_int;
+    fn mallopt(parameter: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+}
+
+pub fn give_back_large_blocks() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
+        mallopt(M_MMAP_THRESHOLD, 4 * 1024 * 1024);
+    }
 }
 
 fn give_back() {
