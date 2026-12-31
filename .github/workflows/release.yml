@@ -4,16 +4,62 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: "What to build: macos linux-x86_64 linux-arm64"
+        default: "macos linux-x86_64 linux-arm64"
 
 permissions:
   contents: write
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      runners: ${{ steps.plan.outputs.runners }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: plan
+        env:
+          CHOSEN: ${{ inputs.platforms }}
+        run: |
+          scripted=
+          if [ -z "$CHOSEN" ]; then
+            CHOSEN="macos linux-x86_64 linux-arm64"
+            if [ -f .github/release-targets ]; then
+              CHOSEN=$(sed 's/macos//' .github/release-targets)
+              scripted=yes
+            fi
+          fi
+          macos=false
+          linux=()
+          for platform in ${CHOSEN//,/ }; do
+            case $platform in
+            macos) macos=true ;;
+            linux-x86_64) linux+=('"ubuntu-24.04"') ;;
+            linux-arm64) linux+=('"ubuntu-24.04-arm"') ;;
+            *)
+              echo "::error::Unknown platform: $platform"
+              exit 1
+              ;;
+            esac
+          done
+          publish=false
+          if [ -z "$scripted" ] && [ "$macos" = true ] && [ "${#linux[@]}" = 2 ]; then publish=true; fi
+          if [ "$macos" = true ]; then linux+=('"macos-15"'); fi
+          {
+            echo "runners=[$(IFS=,; echo "${linux[*]}")]"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
+    if: needs.plan.outputs.runners != '[]'
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+        runner: ${{ fromJSON(needs.plan.outputs.runners) }}
     runs-on: ${{ matrix.runner }}
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
@@ -45,8 +91,8 @@ jobs:
           path: dist/
 
   release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    if: startsWith(github.ref, 'refs/tags/') && needs.plan.outputs.publish == 'true'
+    needs: [plan, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
